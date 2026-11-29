@@ -150,6 +150,13 @@ select{font:inherit;font-size:1rem;height:52px;border:1px solid var(--rule);back
 .err{color:#a5432f;font-size:.92rem}
 .submit{align-self:flex-start;min-width:min(320px,100%)}
 [hidden]{display:none!important}
+.paid{position:fixed;inset:0;z-index:200;background:rgba(22,33,58,.55);display:flex;align-items:center;justify-content:center;padding:16px}
+.paid[hidden]{display:none}
+.paid .card{background:var(--paper);max-width:460px;width:100%;padding:36px 28px;text-align:center;box-shadow:0 30px 80px rgba(0,0,0,.25)}
+.paid h3{font-family:var(--font-display);font-weight:400;font-size:2.1rem;line-height:1.1;margin:10px 0 12px}
+.paid p{color:var(--ink-soft);font-weight:300;margin-bottom:22px}
+.paid .btn{width:100%}
+.paid .close{margin-top:14px;background:none;border:0;color:var(--mist);font:inherit;font-size:.85rem;text-decoration:underline;cursor:pointer}
 .paybox{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;border-top:1px solid var(--rule);padding-top:22px}
 .paybox p{display:flex;flex-direction:column;gap:2px}
 .paybox b{font-family:var(--font-display);font-weight:400;font-size:1.6rem}
@@ -377,16 +384,22 @@ footer .legal{grid-column:1/-1;border-top:1px solid var(--rule);padding-top:20px
         </div>
         <p class="dest"><span class="eyebrow">Commande envoyée au</span> <b id="n1"></b></p>
         <p class="err" id="formErr" role="alert" hidden></p>
-        <a class="btn submit" id="sendBtn" href="#" target="_blank" rel="noopener">Valider ma commande</a>
+        <a class="btn submit" id="sendBtn" href="#" rel="noopener">Valider ma commande</a>
         <p class="accept">En validant, vous acceptez nos <a href="#cgv">conditions générales de vente</a> et notre <a href="#confidentialite">politique de confidentialité</a>.</p>
-        <p class="fine">Le bouton ouvre WhatsApp avec votre commande et vos coordonnées déjà écrites : il ne reste qu'à appuyer sur Envoyer. Nous vous confirmons ensuite le jour de livraison.</p>
-        <div class="paybox" id="payBox" hidden>
-          <p><b>Paiement par carte</b><span id="payText"></span></p>
-          <a class="btn line" id="payBtn" href="#" target="_blank" rel="noopener">Payer par carte</a>
-        </div>
+        <p class="fine" id="fineText"></p>
       </form>
     </div>
   </section>
+
+  <div class="paid" id="paidBox" role="dialog" aria-modal="true" aria-labelledby="h-paid" hidden>
+    <div class="card">
+      <span class="eyebrow">Paiement reçu</span>
+      <h3 id="h-paid">Merci, <em>c'est réglé.</em></h3>
+      <p id="paidText">Dernière étape : envoyez-nous votre commande sur WhatsApp pour que nous organisions la livraison.</p>
+      <a class="btn" id="paidWa" href="#" target="_blank" rel="noopener">Envoyer ma commande sur WhatsApp</a>
+      <button type="button" class="close" id="paidClose">Fermer</button>
+    </div>
+  </div>
 
   <section class="compare pad" id="comparer" aria-labelledby="h-cmp">
     <div class="wrap">
@@ -718,7 +731,9 @@ footer .legal{grid-column:1/-1;border-top:1px solid var(--rule);padding-top:20px
     if(miss.length){e.preventDefault();$('formErr').textContent='Il manque '+miss.join(', ')+'. Complétez ces champs puis validez à nouveau.';$('formErr').hidden=false;
       var first=document.querySelector('[aria-invalid="true"]');if(first)first.focus();return}
     $('formErr').hidden=true;
-    showPay();
+    if(isCard()&&STRIPE[PACKS[st.pack].n]){
+      try{localStorage.setItem('samsOrder',JSON.stringify({lines:orderLines(true),dest:destIdx(),t:Date.now()}))}catch(err){}
+    }
   });
   $('n1').textContent=CONFIG.phones[0].display;
   $('f1').textContent=CONFIG.phones[0].display;
@@ -732,31 +747,46 @@ footer .legal{grid-column:1/-1;border-top:1px solid var(--rule);padding-top:20px
     $('total').textContent=eur(tot);$('barTotal').textContent=eur(tot);
     $('barLabel').textContent=st.qty+' × pack de '+p.n+' · '+z;
     var msg="Bonjour, je souhaite commander du papier toilette SAM'S : "+st.qty+" × pack de "+p.n+" ("+rolls+" rouleaux), total "+eur(tot)+". Livraison à "+z+". Merci de me dire quand vous pouvez livrer.";
+    var dest=destIdx(),card=isCard(),link=STRIPE[p.n];
+    if(card&&link){
+      $('sendBtn').href=link;$('sendBtn').removeAttribute('target');
+      $('sendBtn').textContent='Payer '+eur(tot)+' par carte';
+      $('fineText').textContent='Vous allez sur la page de paiement sécurisée Stripe'+(st.qty>1?' : choisissez la quantité '+st.qty+' pour un total de '+eur(tot):'')+'. Une fois le paiement validé, vous revenez ici pour nous envoyer votre commande sur WhatsApp en un clic.';
+    }else{
+      $('sendBtn').href=wa(orderLines(false).join("\n"),dest);$('sendBtn').target='_blank';
+      $('sendBtn').textContent='Valider ma commande';
+      $('fineText').textContent="Le bouton ouvre WhatsApp avec votre commande et vos coordonnées déjà écrites : il ne reste qu'à appuyer sur Envoyer. Nous vous confirmons ensuite le jour de livraison.";
+    }
+  }
+  function isCard(){return $('cPay').value.indexOf('Carte')===0}
+  function destIdx(){return +(document.querySelector('input[name=dest]:checked')||{value:0}).value}
+  function orderLines(paid){
+    var p=PACKS[st.pack],tot=p.price*st.qty,rolls=p.n*st.qty,z=$('zone').value;
     var v=function(id){return $(id).value.trim()};
     var lines=["Bonjour, nouvelle commande SAM'S :","",
       "• "+st.qty+" × pack de "+p.n+" ("+rolls+" rouleaux)","• Total : "+eur(tot),"",
       "Nom : "+(v('cName')||'…'),"Téléphone : "+(v('cPhone')||'…'),
       "Adresse : "+(v('cAddr')||'…')+(v('cExtra')?" ("+v('cExtra')+")":""),"Commune : "+z,
-      "Créneau : "+$('cSlot').value,"Paiement : "+$('cPay').value];
+      "Créneau : "+$('cSlot').value,"Paiement : "+(paid?"Carte bancaire, déjà payé en ligne (Stripe)":$('cPay').value)];
     if(v('cNote'))lines.push("Message : "+v('cNote'));
     lines.push("","Merci de me confirmer le jour de livraison.");
-    var dest=+(document.querySelector('input[name=dest]:checked')||{value:0}).value;
-    $('sendBtn').href=wa(lines.join("\n"),dest);
-    $('payBox').hidden=true;
+    return lines;
   }
-  function showPay(){
-    if($('cPay').value.indexOf('Carte')!==0)return;
-    var p=PACKS[st.pack],tot=p.price*st.qty,link=STRIPE[p.n];
-    if(link){
-      $('payBtn').href=link;$('payBtn').hidden=false;
-      $('payText').textContent=st.qty>1?'Sur la page sécurisée Stripe, indiquez la quantité '+st.qty+' pour régler '+eur(tot)+'.':'Réglez votre commande ('+eur(tot)+') en ligne, en toute sécurité, sur la page Stripe.';
-    }else{
-      $('payBtn').hidden=true;
-      $('payText').textContent='Pour '+st.qty+' packs ('+eur(tot)+'), nous vous envoyons sur WhatsApp un lien de paiement par carte du montant exact.';
-    }
-    $('payBox').hidden=false;
+  /* Retour de Stripe après paiement : https://sams-essentiel.fr/?paiement=ok */
+  function paidReturn(){
+    if(!/[?&]paiement=ok/.test(location.search))return;
+    var o=null;try{o=JSON.parse(localStorage.getItem('samsOrder')||'null')}catch(err){}
+    var txt=o&&o.lines?o.lines.join("\n"):"Bonjour, je viens de payer ma commande SAM'S en ligne (Stripe). Voici mes coordonnées pour la livraison :\nNom : \nTéléphone : \nAdresse : \nCommune : ";
+    if(!o)$('paidText').textContent="Dernière étape : envoyez-nous votre nom et votre adresse sur WhatsApp pour que nous organisions la livraison.";
+    $('paidWa').href=wa(txt,o?o.dest:0);
+    $('paidBox').hidden=false;
+    if(o)$('paidText').textContent="WhatsApp s'ouvre avec votre commande déjà écrite : il ne reste qu'à appuyer sur Envoyer. Sinon, touchez le bouton ci-dessous.";
+    var url=$('paidWa').href;
+    $('paidWa').addEventListener('click',function(){try{localStorage.removeItem('samsOrder')}catch(err){}});
+    setTimeout(function(){try{localStorage.removeItem('samsOrder')}catch(err){}location.href=url},1500);
+    $('paidClose').addEventListener('click',function(){$('paidBox').hidden=true;try{history.replaceState(null,'',location.pathname)}catch(err){}});
   }
-  render();
+  render();paidReturn();
 
   var tm;function later(){clearTimeout(tm);tm=setTimeout(redraw,120)}
   try{var ro=new ResizeObserver(later);scenes.forEach(function(s){ro.observe(s[0])})}catch(e){window.addEventListener('resize',later)}
